@@ -12,6 +12,7 @@ import type {
 import { sealUrl } from '$lib/server/tokens';
 import { contentIdForSourcePost, contentIdFromSourceUrl } from '$lib/server/content-id';
 import { collectEpisodePages, readEpisodeDocument } from '$lib/server/episode-list';
+import { buildPlaybackUrl } from '$lib/server/player-url';
 
 function trimTrailingSlash(v: string | undefined): string {
 	return (v || '').replace(/\/+$/, '');
@@ -134,18 +135,6 @@ function guessSeries(rawTitle: string): string {
 	t = t.replace(/다시보기/g, '').trim();
 	t = t.replace(/\s*\d+\s*화\s*$/, '').trim();
 	return t;
-}
-
-// Normalize the player host against the configured origin (keeps code free of hard-coded hosts).
-function normalizePlayerUrl(url: string): string {
-	if (!PLAYER_ORIGIN) return url;
-	try {
-		const u = new URL(url);
-		const base = new URL(PLAYER_ORIGIN);
-		return `${base.origin}${u.pathname}`;
-	} catch {
-		return url;
-	}
 }
 
 function absUrl(href: string): string {
@@ -290,17 +279,13 @@ export async function resolveStream(pageUrl: string): Promise<StreamSession> {
 		throw new CatalogError('Session creation failed.');
 	}
 
-	const playerUrl = normalizePlayerUrl(stringValue(data.player_url));
 	const expires = Number(data.expires);
 	const token = stringValue(data.t);
 	const signature = stringValue(data.sig);
-	if (!playerUrl || !Number.isFinite(expires) || !token || !signature) {
+	const full = buildPlaybackUrl(stringValue(data.player_url), PLAYER_ORIGIN, token, signature);
+	if (!full || !Number.isFinite(expires) || !token || !signature) {
 		throw new CatalogError('Session response is incomplete.');
 	}
 
-	const separator = playerUrl.includes('?') ? '&' : '?';
-	return {
-		expires,
-		full: `${playerUrl}${separator}t=${encodeURIComponent(token)}&sig=${encodeURIComponent(signature)}`
-	};
+	return { expires, full };
 }
