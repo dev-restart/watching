@@ -12,7 +12,7 @@ import type {
 import { sealUrl } from '$lib/server/tokens';
 import { contentIdForSourcePost, contentIdFromSourceUrl } from '$lib/server/content-id';
 import { collectEpisodePages, readEpisodeDocument } from '$lib/server/episode-list';
-import { buildPlaybackUrl } from '$lib/server/player-url';
+import { buildSourcePagePlaybackUrl } from '$lib/server/player-url';
 
 function trimTrailingSlash(v: string | undefined): string {
 	return (v || '').replace(/\/+$/, '');
@@ -20,9 +20,6 @@ function trimTrailingSlash(v: string | undefined): string {
 
 // Composed at runtime from env: origin + path => token endpoint.
 export const SOURCE_ORIGIN = trimTrailingSlash(env.SOURCE_ORIGIN);
-export const TOKEN_PATH = env.TOKEN_PATH || '';
-export const TOKEN_ENDPOINT = `${SOURCE_ORIGIN}${TOKEN_PATH}`;
-export const PLAYER_ORIGIN = trimTrailingSlash(env.PLAYER_ORIGIN);
 
 // When true (default), images are served through /api/img so the original host is hidden.
 // Set IMG_PROXY=false to load images directly from the source (saves server bandwidth).
@@ -97,29 +94,6 @@ export async function fetchPage(url: string, signal?: AbortSignal): Promise<stri
 }
 
 // --- parsing helpers ---
-
-const SESSION_RE = /data-session1\s*=\s*"([^"]*)"/;
-
-function decodeEntities(s: string): string {
-	return s
-		.replace(/&quot;/g, '"')
-		.replace(/&amp;/g, '&')
-		.replace(/&#39;/g, "'")
-		.replace(/&apos;/g, "'")
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>');
-}
-
-// Extract and decode the embedded session payload from the page HTML.
-export function extractSession(html: string): Record<string, unknown> | null {
-	const m = html.match(SESSION_RE);
-	if (!m) return null;
-	try {
-		return JSON.parse(decodeEntities(m[1]));
-	} catch {
-		return null;
-	}
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -248,44 +222,14 @@ function stripTags(s: string): string {
 	return s.replace(/<[^>]*>/g, '').trim();
 }
 
-// Episode page -> token endpoint -> minimal client playback session.
+// Episode page -> browser-owned playback session.
+// The source page must create the session in the visitor's browser: a token
+// requested by a serverless function can be bound to that function's network
+// and rejected when the visitor opens the player from another network.
 export async function resolveStream(pageUrl: string): Promise<StreamSession> {
-	const html = await fetchPage(pageUrl);
-	const session = extractSession(html);
-	if (!session) {
-		throw new CatalogError('Unsupported player (session payload missing).');
-	}
+	const full = buildSourcePagePlaybackUrl(pageUrl);
+	if (!full) throw new CatalogError('Playback page is unavailable.');
 
-	const res = await request(TOKEN_ENDPOINT, {
-		method: 'POST',
-		headers: {
-			...AJAX_HEADERS,
-			'Content-Type': 'application/json',
-			Origin: SOURCE_ORIGIN,
-			Referer: pageUrl
-		},
-		body: JSON.stringify(session)
-	});
-
-	let data: unknown;
-	try {
-		data = await res.json();
-	} catch {
-		throw new CatalogError(`Session response parse failed (${res.status}).`);
-	}
-
-	if (!res.ok) throw new CatalogError(`Session request failed (${res.status}).`);
-	if (!isRecord(data) || data.success !== true) {
-		throw new CatalogError('Session creation failed.');
-	}
-
-	const expires = Number(data.expires);
-	const token = stringValue(data.t);
-	const signature = stringValue(data.sig);
-	const full = buildPlaybackUrl(stringValue(data.player_url), PLAYER_ORIGIN, token, signature);
-	if (!full || !Number.isFinite(expires) || !token || !signature) {
-		throw new CatalogError('Session response is incomplete.');
-	}
-
-	return { expires, full };
+	// This expiry controls only the client cache, not the source's own session.
+	return { expires: Math.floor(Date.now() / 1000) + 300, full };
 }

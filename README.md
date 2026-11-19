@@ -55,7 +55,8 @@ Use the deployed public app address to generate links for other people. A link c
 
 ### Playback
 
-- Selecting an episode (or film) opens an embedded player at the top.
+- Selecting an episode (or film) opens the source page at its embedded player area.
+- The source creates its playback session in the visitor's browser; the app server does not issue player tokens.
 - Playback is automatically added to **History**.
 - If session creation fails, a message and a `Retry` button appear.
 - Use `Close` on the player to dismiss it.
