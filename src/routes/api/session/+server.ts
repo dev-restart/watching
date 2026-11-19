@@ -30,7 +30,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	}
 
 	try {
-		const session = await resolveStream(targetUrl);
+		const session = await resolveStream(targetUrl, {
+			address: getClientAddress(),
+			userAgent: request.headers.get('user-agent') || ''
+		});
 		return json(session);
 	} catch (err) {
 		console.error('[api/session] request failed', err);

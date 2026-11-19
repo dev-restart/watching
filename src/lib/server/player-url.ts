@@ -1,14 +1,19 @@
-// Let the source page create its playback session in the visitor's browser.
-// Server-issued sessions can be rejected when the server and visitor IPs differ.
+// Build the direct player embed URL without rewriting its authoritative host.
+// PLAYER_ORIGIN is only a fallback for relative URLs and a health-check target.
 
-export function buildSourcePagePlaybackUrl(rawPageUrl: string): string {
+export function buildPlaybackUrl(
+	rawPlayerUrl: string,
+	playerOrigin: string,
+	token: string,
+	signature: string
+): string {
 	try {
-		const url = new URL(rawPageUrl);
+		const base = playerOrigin ? new URL(playerOrigin).origin : undefined;
+		const url = base ? new URL(rawPlayerUrl, base) : new URL(rawPlayerUrl);
 		if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
 
-		// The source page owns session creation and its nested player. This fragment
-		// scrolls the embedded document directly to the player instead of its header.
-		url.hash = 'playerArea';
+		url.searchParams.set('t', token);
+		url.searchParams.set('sig', signature);
 		return url.toString();
 	} catch {
 		return '';
