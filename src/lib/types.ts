@@ -58,10 +58,10 @@ export interface SearchResponse {
 	results: SearchResult[];
 }
 
-/** Resolved direct-player session and its expiry. */
+/** Playback URL and its client-cache expiry. */
 export interface StreamSession {
-	/** playback session expiry (unix seconds) */
+	/** client cache expiry (unix seconds), not a media authorization grant */
 	expires: number;
-	/** direct player-only embed URL */
+	/** source playback page or player embed URL */
 	full: string;
 }
