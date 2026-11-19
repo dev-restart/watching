@@ -60,6 +60,7 @@ Use the deployed public app address to generate links for other people. A link c
 - Playback is automatically added to **History**.
 - If session creation fails, a message and a `Retry` button appear.
 - Use `Close` on the player to dismiss it.
+- Vercel-specific player 403 diagnosis, cross-environment test results and supported remediation options are documented in [`docs/playback-session-vercel.md`](docs/playback-session-vercel.md).
 
 ### History
 
