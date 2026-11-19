@@ -8,6 +8,7 @@
 		"build": "node scripts/generate-pwa-icons.mjs && vite build",
 		"pwa:icons": "node scripts/generate-pwa-icons.mjs",
 		"preview": "vite preview",
+		"start": "node build",
 		"prepare": "svelte-kit sync || echo ''",
 		"test": "node scripts/generate-pwa-icons.mjs && node --experimental-strip-types --test tests/*.test.ts",
 		"inspect:episodes": "node --experimental-strip-types tests/inspect-episodes.ts https://tvmon1.com/sisa/2829/406779948",
@@ -16,6 +17,7 @@
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-auto": "^7.0.1",
+		"@sveltejs/adapter-node": "^5.5.8",
 		"@sveltejs/adapter-vercel": "^6.3.4",
 		"@sveltejs/kit": "^2.63.0",
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
