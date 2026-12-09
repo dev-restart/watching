@@ -282,21 +282,26 @@ async function probeStatus(url: string, referrer = ''): Promise<number> {
 }
 
 async function directPlayerIsRejected(url: string, referrer = ''): Promise<boolean> {
-	// Probe once with and once without the referrer: a rejection caused only by
-	// the missing Referer is noise, while a rejection that also happens
-	// referrer-less (e.g. the signing IP differs from the visitor IP) is real.
+	// Probe once with and once without the referrer. The probe comes from this
+	// server, though: an embed signed from another network can fail here while
+	// the visitor's own browser would be accepted, so only a referrer-carrying
+	// rejection with the referrer-less probe also failing proves a real block.
+	// A network error counts as proof-free too — a hanging page means nothing.
+	let sawRejection = false;
+	let sawAcceptance = false;
 	for (const probeReferrer of [referrer, '']) {
 		try {
 			const status = await probeStatus(url, probeReferrer);
 			if (status === 401 || status === 403) {
-				if (probeReferrer) continue; // Only referrer-carrying probes failed.
-				return true;
+				sawRejection = true;
+				continue;
 			}
+			sawAcceptance = true;
 		} catch {
 			// A timeout/network error does not prove that the browser cannot play it.
 		}
 	}
-	return false;
+	return sawRejection && !sawAcceptance;
 }
 
 // Episode page -> token endpoint -> direct player-only embed.
