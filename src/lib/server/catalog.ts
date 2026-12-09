@@ -265,12 +265,17 @@ function stripTags(s: string): string {
 	return s.replace(/<[^>]*>/g, '').trim();
 }
 
-async function probeStatus(url: string, referrer = ''): Promise<number> {
+async function probeStatus(
+	url: string,
+	client: PlaybackClient,
+	referrer = ''
+): Promise<number> {
 	const response = await fetch(url, {
 		method: 'GET',
 		redirect: 'manual',
 		headers: {
 			...COMMON_HEADERS,
+			...playbackClientHeaders(client),
 			Accept: 'text/html,application/xhtml+xml',
 			...(referrer ? { Referer: referrer } : {})
 		},
@@ -281,7 +286,11 @@ async function probeStatus(url: string, referrer = ''): Promise<number> {
 	return status;
 }
 
-async function directPlayerIsRejected(url: string, referrer = ''): Promise<boolean> {
+async function directPlayerIsRejected(
+	url: string,
+	client: PlaybackClient,
+	referrer = ''
+): Promise<boolean> {
 	// Probe once with and once without the referrer. The probe comes from this
 	// server, though: an embed signed from another network can fail here while
 	// the visitor's own browser would be accepted, so only a referrer-carrying
@@ -291,7 +300,7 @@ async function directPlayerIsRejected(url: string, referrer = ''): Promise<boole
 	let sawAcceptance = false;
 	for (const probeReferrer of [referrer, '']) {
 		try {
-			const status = await probeStatus(url, probeReferrer);
+			const status = await probeStatus(url, client, probeReferrer);
 			if (status === 401 || status === 403) {
 				sawRejection = true;
 				continue;
@@ -355,7 +364,7 @@ export async function resolveStream(pageUrl: string, client: PlaybackClient): Pr
 	const sessionUrl = new URL(full);
 	const referrer = `${sessionUrl.protocol}//${sessionUrl.host}`;
 
-	if (PLAYBACK_MODE === 'auto' && await directPlayerIsRejected(full, referrer)) {
+	if (PLAYBACK_MODE === 'auto' && await directPlayerIsRejected(full, client, referrer)) {
 		throw new CatalogError('The upstream player rejected this embed.');
 	}
 
