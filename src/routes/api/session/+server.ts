@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { resolveStream } from '$lib/server/catalog';
+import { CatalogError, resolveStream } from '$lib/server/catalog';
 import { openUrl } from '$lib/server/tokens';
 import { assertSourceUrl } from '$lib/server/url-policy';
 import { readJsonObject, requireString } from '$lib/server/api-request';
@@ -37,6 +37,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		return json(session);
 	} catch (err) {
 		console.error('[api/session] request failed', err);
+		if (err instanceof CatalogError && err.message === 'The upstream player rejected this embed.') {
+			throw error(502, 'The video player does not allow playback from this domain.');
+		}
 		throw error(502, 'Playback is temporarily unavailable.');
 	}
 };

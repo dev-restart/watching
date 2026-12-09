@@ -12,7 +12,7 @@ import type {
 import { sealUrl } from '$lib/server/tokens';
 import { contentIdForSourcePost, contentIdFromSourceUrl } from '$lib/server/content-id';
 import { collectEpisodePages, readEpisodeDocument } from '$lib/server/episode-list';
-import { buildPlaybackUrl } from '$lib/server/player-url';
+import { buildPlaybackUrl, buildSourcePagePlaybackUrl, type PlaybackMode } from '$lib/server/player-url';
 import { playbackClientHeaders, type PlaybackClient } from '$lib/server/playback-request';
 
 function trimTrailingSlash(v: string | undefined): string {
@@ -24,6 +24,14 @@ export const SOURCE_ORIGIN = trimTrailingSlash(env.SOURCE_ORIGIN);
 export const TOKEN_PATH = env.TOKEN_PATH || '';
 export const TOKEN_ENDPOINT = `${SOURCE_ORIGIN}${TOKEN_PATH}`;
 export const PLAYER_ORIGIN = trimTrailingSlash(env.PLAYER_ORIGIN);
+
+function playbackMode(raw: string | undefined): PlaybackMode {
+	return raw === 'direct' || raw === 'source' ? raw : 'auto';
+}
+
+// `auto` probes the direct player without exposing the source page. If the
+// upstream rejects the server-issued URL, the request fails with a clear error.
+export const PLAYBACK_MODE = playbackMode(env.PLAYBACK_MODE);
 
 // When true (default), images are served through /api/img so the original host is hidden.
 // Set IMG_PROXY=false to load images directly from the source (saves server bandwidth).
@@ -55,6 +63,7 @@ const AJAX_HEADERS = {
 
 const MAX_RETRIES = 3;
 const REQUEST_TIMEOUT_MS = 12_000;
+const DIRECT_PLAYER_PROBE_TIMEOUT_MS = 4_000;
 
 export class CatalogError extends Error {}
 
@@ -256,8 +265,49 @@ function stripTags(s: string): string {
 	return s.replace(/<[^>]*>/g, '').trim();
 }
 
+async function probeStatus(url: string, referrer = ''): Promise<number> {
+	const response = await fetch(url, {
+		method: 'GET',
+		redirect: 'manual',
+		headers: {
+			...COMMON_HEADERS,
+			Accept: 'text/html,application/xhtml+xml',
+			...(referrer ? { Referer: referrer } : {})
+		},
+		signal: AbortSignal.timeout(DIRECT_PLAYER_PROBE_TIMEOUT_MS)
+	});
+	const status = response.status;
+	await response.body?.cancel();
+	return status;
+}
+
+async function directPlayerIsRejected(url: string, referrer = ''): Promise<boolean> {
+	// Probe once with and once without the referrer: a rejection caused only by
+	// the missing Referer is noise, while a rejection that also happens
+	// referrer-less (e.g. the signing IP differs from the visitor IP) is real.
+	for (const probeReferrer of [referrer, '']) {
+		try {
+			const status = await probeStatus(url, probeReferrer);
+			if (status === 401 || status === 403) {
+				if (probeReferrer) continue; // Only referrer-carrying probes failed.
+				return true;
+			}
+		} catch {
+			// A timeout/network error does not prove that the browser cannot play it.
+		}
+	}
+	return false;
+}
+
 // Episode page -> token endpoint -> direct player-only embed.
 export async function resolveStream(pageUrl: string, client: PlaybackClient): Promise<StreamSession> {
+	if (PLAYBACK_MODE === 'source') {
+		const full = buildSourcePagePlaybackUrl(pageUrl);
+		if (!full) throw new CatalogError('Playback page is unavailable.');
+		// The source page mints its own session; let the browser send its natural referrer.
+		return { expires: Math.floor(Date.now() / 1000) + 300, full, referrer: '' };
+	}
+
 	const clientHeaders = playbackClientHeaders(client);
 	const html = await fetchPage(pageUrl, undefined, client);
 	const session = extractSession(html);
@@ -293,5 +343,16 @@ export async function resolveStream(pageUrl: string, client: PlaybackClient): Pr
 		throw new CatalogError('Session response is incomplete.');
 	}
 
-	return { expires, full };
+	// The player verifies the referrer host: only sessions created for its own
+	// origin's pages are accepted. Embeds therefore report the referrer they
+	// will carry, and the iframe must mimic it (strict-origin-when-cross-origin
+	// sends the scheme + host only).
+	const sessionUrl = new URL(full);
+	const referrer = `${sessionUrl.protocol}//${sessionUrl.host}`;
+
+	if (PLAYBACK_MODE === 'auto' && await directPlayerIsRejected(full, referrer)) {
+		throw new CatalogError('The upstream player rejected this embed.');
+	}
+
+	return { expires, full, referrer };
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { locale, translate as tl, tr } from '$lib/i18n';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, onMount } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import type { Episode, StreamSession } from '$lib/types';
 	import { ApiError, isAbortError, loadEpisodes, loadMoreEpisodes } from '$lib/client/api';
@@ -45,9 +45,13 @@
 		? `${episodes.length} / ${episodeTotal} ${tl($locale, 'loaded')}`
 		: `${episodes.length} ${tl($locale, 'loaded')}`);
 
-	type NowPlaying = { session: StreamSession; title: string; playKey: string };
+	type NowPlaying = { session: StreamSession; title: string; playKey: string; epoch?: number };
 	let playing = $state<NowPlaying | null>(null);
 	let pendingKey = $state<string | null>(null);
+	// The third-party iframe can hang (blank "refused" document) in some
+	// browser/extension setups; nothing inside it reports the failure.
+	let playerResponded = $state(true);
+	let playerWatchdog: ReturnType<typeof setTimeout> | undefined;
 	let bookmarked = $state(false);
 	let shareOpen = $state(false);
 	let shareNotice = $state('');
@@ -84,6 +88,8 @@
 		if (!serviceAvailable || loading || !signal || signal.aborted) return;
 		void loadDetail(detailKey, initialPoster, initialSynopsis, signal);
 	}
+
+	onMount(() => () => clearTimeout(playerWatchdog));
 
 	// Auto-resume a previously watched episode once the list is loaded.
 	let autoDone = false;
@@ -212,7 +218,7 @@
 		try {
 			const s = await getOrFetchSession(ep.playKey, force);
 			if (signal?.aborted) return;
-			playing = { session: s, title: ep.title, playKey: ep.playKey };
+			playing = { session: s, title: ep.title, playKey: ep.playKey, epoch: playing?.session.full === s.full ? (playing.epoch ?? 0) + 1 : 0 };
 			lastFailedEp = null;
 			void trackEvent({
 				type: 'play_session_created',
@@ -233,6 +239,7 @@
 			});
 			await tick();
 			document.getElementById('player-panel')?.scrollIntoView({ behavior: 'smooth' });
+			startPlayerWatchdog();
 		} catch (err) {
 			if (signal?.aborted) return;
 			errorMsg = err instanceof Error ? err.message : String(err);
@@ -245,6 +252,28 @@
 		} finally {
 			if (!signal?.aborted) pendingKey = null;
 		}
+	}
+
+	// Mark the player alive as soon as any of its frames paints, then wait a
+	// few seconds: an upstream hang keeps only the first (blank) frame.
+	function startPlayerWatchdog() {
+		clearTimeout(playerWatchdog);
+		playerResponded = false;
+		const frames = () => document.querySelectorAll<HTMLIFrameElement>('#player-panel iframe');
+		const first = frames()[0];
+		const markAlive = () => (playerResponded = true);
+		first?.addEventListener('load', markAlive, { once: true });
+		const epochAtStart = playing?.epoch ?? 0;
+		playerWatchdog = setTimeout(() => {
+			const list = frames();
+			// A hanging embed can end up with no committed frame, or with a stale
+			// duplicate frame left behind by a reload: reissue in both cases.
+			if (playerResponded && list.length === 1) return;
+			if (playing && (playing.epoch ?? 0) === epochAtStart) {
+				playing = { ...playing, epoch: epochAtStart + 1 };
+				startPlayerWatchdog();
+			}
+		}, 8000);
 	}
 </script>
 
@@ -384,6 +413,13 @@
 
 	<div class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
 		{#if playing}
+			{@const session = playing.session}
+			{@const epoch = playing.epoch ?? 0}
+			{@const frameSrc = epoch === 0 ? session.full : `${session.full}${session.full.includes('?') ? '&' : '?'}f=${epoch}`}
+			{@const watchEpAgain = () => {
+				const ep = episodes.find((e) => e.playKey === playing?.playKey);
+				if (ep) void watch(ep);
+			}}
 			<div
 				id="player-panel"
 				transition:fly={{ y: -12, duration: 200 }}
@@ -400,16 +436,32 @@
 					</button>
 				</div>
 				<div class="relative aspect-video w-full bg-black">
+					{#key playing.epoch}
 					<iframe
-						src={playing.session.full}
+						src={frameSrc}
 						title={playing.title}
 						class="absolute inset-0 h-full w-full"
 						scrolling="no"
 						allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
 						sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
-						referrerpolicy="no-referrer"
+						referrerpolicy={playing.session.referrer ? 'origin' : 'strict-origin-when-cross-origin'}
 						allowfullscreen
 					></iframe>
+				{/key}
+				</div>
+				<div class="flex items-center gap-3 border-t border-neutral-800 px-4 py-2 text-xs text-neutral-400">
+						{#if epoch > 0 || !playerResponded}
+						<span>⚠ {tl($locale, 'The player page did not respond. Retry it.')}</span>
+					{:else}
+						<span class="min-w-0 flex-1 truncate">{tl($locale, 'Session expires soon. Reload if playback stops.')}</span>
+					{/if}
+					<button
+						type="button"
+						onclick={() => (epoch > 0 || session.expires * 1000 - 20_000 > Date.now() ? (playing = { ...playing!, epoch: epoch + 1 }) : watchEpAgain())}
+						class="ml-auto shrink-0 rounded border border-neutral-700 px-3 py-1 font-semibold text-neutral-200 hover:border-brand"
+					>
+						{tl($locale, 'Reload player')}
+					</button>
 				</div>
 			</div>
 		{/if}

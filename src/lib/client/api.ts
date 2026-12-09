@@ -1,7 +1,7 @@
 import type { EpisodeList, SearchResponse, StreamSession } from '$lib/types';
 import { API_ACCESS_REFRESHED_CODE } from '../api-access.ts';
 import { isEpisodeOffset } from '../episode-pagination.ts';
-import { reportServiceBlocked, requestServiceRecheck } from '../service-status.ts';
+import { isServiceStatusEnvelope, reportServiceBlocked, requestServiceRecheck } from '../service-status.ts';
 
 interface RequestOptions {
 	signal?: AbortSignal;
@@ -44,7 +44,10 @@ async function requestPostJson<T>(
 	}
 
 	if (!response.ok) {
-		if (!options.signal?.aborted) reportServiceBlocked(path, response.status, data);
+		if (!options.signal?.aborted) {
+			reportServiceBlocked(path, response.status, data);
+			if (!isServiceStatusEnvelope(data)) requestServiceRecheck(path, response.status, data);
+		}
 		const message =
 			data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
 				? data.message
@@ -57,8 +60,10 @@ async function requestPostJson<T>(
 
 export function postJson<T>(path: string, body: object, options: RequestOptions = {}): Promise<T> {
 	return requestPostJson<T>(path, body, options, true).catch((error: unknown) => {
-		if (!options.signal?.aborted && !isAbortError(error)) {
-			requestServiceRecheck(path, error instanceof ApiError ? error.status : undefined);
+		// HTTP failures already dispatched their recheck inside requestPostJson;
+		// only network/abort-shaped errors reach this path without one.
+		if (!options.signal?.aborted && !isAbortError(error) && !(error instanceof ApiError)) {
+			requestServiceRecheck(path);
 		}
 		throw error;
 	});

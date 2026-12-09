@@ -64,4 +64,6 @@ export interface StreamSession {
 	expires: number;
 	/** direct player-only embed URL */
 	full: string;
+	/** referrer origin the embed must report; empty means the natural referrer */
+	referrer: string;
 }

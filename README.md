@@ -55,8 +55,10 @@ Use the deployed public app address to generate links for other people. A link c
 
 ### Playback
 
-- Selecting an episode (or film) opens only the embedded player at the top, not the surrounding source page.
-- The session proxy forwards the visitor's real IP address and User-Agent so the player and session use the same client context.
+- Selecting an episode (or film) opens the embedded player at the top.
+- `PLAYBACK_MODE=auto` (default) probes the direct player without exposing the source page. If the upstream rejects a server-issued URL, playback fails with an embed-permission error rather than showing the source page or its advertisements.
+- Set `PLAYBACK_MODE=direct` to skip the probe. `PLAYBACK_MODE=source` is only an explicit diagnostic fallback and may expose the source page UI; it is not suitable for the video-only production requirement.
+- The session proxy forwards the visitor's real IP address and User-Agent when direct mode is used.
 - Playback is automatically added to **History**.
 - If session creation fails, a message and a `Retry` button appear.
 - Use `Close` on the player to dismiss it.

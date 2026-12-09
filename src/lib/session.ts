@@ -22,7 +22,8 @@ function readSession(playKey: string): StreamSession | null {
 }
 
 function isFresh(s: StreamSession | null, now = Date.now()): boolean {
-	return !!s && s.expires * 1000 - SAFETY_MS > now;
+	// Sessions cached before the referrer field existed lack it; reissue those.
+	return !!s && typeof s.referrer === 'string' && s.expires * 1000 - SAFETY_MS > now;
 }
 
 // Fetch a session via the API and cache it.

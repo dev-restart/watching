@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPlaybackUrl } from '../src/lib/server/player-url.ts';
+import { buildPlaybackUrl, buildSourcePagePlaybackUrl } from '../src/lib/server/player-url.ts';
+
+test('adds the player fragment to a validated source page URL', () => {
+	assert.equal(
+		buildSourcePagePlaybackUrl('https://source.example/episode/1?x=1'),
+		'https://source.example/episode/1?x=1#playerArea'
+	);
+	assert.equal(buildSourcePagePlaybackUrl('javascript:alert(1)'), '');
+	assert.equal(buildSourcePagePlaybackUrl('https://user:password@source.example/episode/1'), '');
+});
 
 test('keeps the absolute player URL returned by the session API', () => {
 	const result = new URL(buildPlaybackUrl(
@@ -51,6 +60,18 @@ test('replaces stale credential parameters instead of duplicating them', () => {
 	assert.equal(result.searchParams.get('t'), 'new-token');
 	assert.equal(result.searchParams.getAll('sig').length, 1);
 	assert.equal(result.searchParams.get('sig'), 'new-signature');
+});
+
+test('derives the embed referrer origin from the final player URL', () => {
+	// The upstream player 403s when the embed referrer origin is not its own host.
+	// strict-origin-when-cross-origin sends "<scheme>//<host>" as the Referer.
+	const full = buildPlaybackUrl('https://player.example/v/abc?t=x&sig=y', '', 'token', 'sig');
+	const sessionUrl = new URL(full);
+	const referrer = `${sessionUrl.protocol}//${sessionUrl.host}`;
+	assert.equal(referrer, 'https://player.example');
+
+	const relative = new URL(buildPlaybackUrl('/v/abc', 'https://other-player.example', 'token', 'sig'));
+	assert.equal(`${relative.protocol}//${relative.host}`, 'https://other-player.example');
 });
 
 test('rejects invalid, non-HTTP and credentialed player URLs', () => {

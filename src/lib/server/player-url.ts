@@ -1,5 +1,18 @@
-// Build the direct player embed URL without rewriting its authoritative host.
-// PLAYER_ORIGIN is only a fallback for relative URLs and a health-check target.
+// Build playback URLs without rewriting the host returned by the source.
+// PLAYER_ORIGIN is only a fallback for relative direct-player URLs and a health-check target.
+
+export type PlaybackMode = 'auto' | 'direct' | 'source';
+
+export function buildSourcePagePlaybackUrl(rawPageUrl: string): string {
+	try {
+		const url = new URL(rawPageUrl);
+		if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+		url.hash = 'playerArea';
+		return url.toString();
+	} catch {
+		return '';
+	}
+}
 
 export function buildPlaybackUrl(
 	rawPlayerUrl: string,

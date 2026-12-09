@@ -282,6 +282,9 @@ test('only core API network/5xx errors request a real service probe', () => {
 	requestServiceRecheck('/api/search', 502);
 	requestServiceRecheck('/api/episodes', 503);
 	requestServiceRecheck('/api/session');
+	// A validated service-status envelope is already authoritative at receipt time.
+	requestServiceRecheck('/api/search', 503, { code: 'SERVICE_UNAVAILABLE', serviceStatus: status() });
+	requestServiceRecheck('/api/session', 500, { code: 'SERVICE_UNAVAILABLE', serviceStatus: status('unavailable') });
 	for (const code of [400, 401, 403, 404, 429]) requestServiceRecheck('/api/episodes', code);
 	requestServiceRecheck('/api/analytics', 500);
 	requestServiceRecheck('/api/service-status', 500);
@@ -293,7 +296,20 @@ test('postJson preserves its error and requests a health recheck on a core 5xx r
 	const events = listenForRechecks();
 	globalThis.fetch = async () => Response.json({ message: 'Unavailable' }, { status: 502 });
 	await assert.rejects(postJson('/api/search', { query: 'test' }), /Unavailable/);
+	// One recheck per failed call, not one from reportServiceBlocked and one from the catch.
 	assert.equal(events.length, 1);
+});
+
+test('postJson skips the extra recheck for a validated SERVICE_UNAVAILABLE envelope', async () => {
+	const events = listenForRechecks();
+	globalThis.fetch = async () => Response.json(
+		{ code: 'SERVICE_UNAVAILABLE', serviceStatus: status('unavailable') },
+		{ status: 503 }
+	);
+	await assert.rejects(postJson('/api/session', { key: 'test' }));
+	// The blocking event already dispatched a real check; the catch must not add another.
+	assert.equal(events.length, 1);
+	assert.notEqual((events[0] as Event).type, STATUS_RECHECK_EVENT);
 });
 
 test('postJson ignores user cancellation and status-API failures to avoid recursive checks', async () => {

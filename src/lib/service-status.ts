@@ -51,22 +51,30 @@ export function parseServiceStatus(value: unknown): ServiceStatus {
 		checkedAt: data.checkedAt, retryAfterMs: data.retryAfterMs };
 }
 
+/** True when the body is the server gate's validated outage envelope. */
+export function isServiceStatusEnvelope(value: unknown): boolean {
+	return !!value && typeof value === 'object' && 'code' in value &&
+		(value as { code: unknown }).code === 'SERVICE_UNAVAILABLE' && 'serviceStatus' in value;
+}
+
 /** Only a validated response from our server gate can immediately block the current UI. */
 export function reportServiceBlocked(path: string, httpStatus: number, value: unknown): void {
 	if (httpStatus !== 503 || !['/api/search', '/api/episodes', '/api/session'].includes(path) ||
-		!value || typeof value !== 'object' || !('code' in value) || value.code !== 'SERVICE_UNAVAILABLE' ||
-		!('serviceStatus' in value)) return;
+		!isServiceStatusEnvelope(value)) return;
 	try {
-		const status = parseServiceStatus(value.serviceStatus);
+		const status = parseServiceStatus((value as { serviceStatus: unknown }).serviceStatus);
 		if (status.state !== 'available' && typeof window !== 'undefined') {
 			window.dispatchEvent(new CustomEvent(STATUS_BLOCKED_EVENT, { detail: status }));
 		}
 	} catch { /* A malformed failure still follows the normal real-probe path. */ }
 }
 
-/** API failures request a real probe; one missing episode never declares a global outage. */
-export function requestServiceRecheck(path: string, status?: number): void {
+/** API failures request a real probe; one missing episode never declares a global outage.
+ * A validated service-status envelope (any status) is already authoritative: it is
+ * re-checked on receipt, so replaying it as an outage from an older bundle stays quiet. */
+export function requestServiceRecheck(path: string, status?: number, value?: unknown): void {
 	if (!['/api/search', '/api/episodes', '/api/session'].includes(path)) return;
+	if (isServiceStatusEnvelope(value)) return;
 	if (status !== undefined && status < 500) return;
 	if (typeof window !== 'undefined') window.dispatchEvent(new Event(STATUS_RECHECK_EVENT));
 }
